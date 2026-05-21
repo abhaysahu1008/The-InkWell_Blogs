@@ -1,81 +1,118 @@
-'use client'
-import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
-import Navbar from '../../../components/Navbar'
-import { createClient } from '../../../lib/supabase'
+"use client";
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Navbar from "../../../components/Navbar";
+import { useAuth } from "../../AuthContext";
+import { createClient } from "../../../lib/supabase";
 
 export default function EditPostPage({ params }) {
-  const [title, setTitle] = useState('')
-  const [body, setBody] = useState('')
-  const [imageUrl, setImageUrl] = useState('')
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [authChecked, setAuthChecked] = useState(false)
-  const [user, setUser] = useState(null)
-  const router = useRouter()
-  const supabase = createClient()
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [postId, setPostId] = useState(null);
+
+  const router = useRouter();
+  const { user, role: userRole, loading: authLoading } = useAuth();
+  const supabase = createClient();
 
   useEffect(() => {
-    const init = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) { router.push('/login'); return }
+    // Wait for auth to initialize first
+    if (authLoading) return;
 
-      const { data: userData } = await supabase
-        .from('users')
-        .select('role, id')
-        .eq('id', session.user.id)
-        .single()
-
-      if (!userData || userData.role === 'viewer') { router.push('/'); return }
-
-      // Fetch post
-      const res = await fetch(`/api/posts/${params.id}`)
-      if (!res.ok) { router.push('/'); return }
-      const { post } = await res.json()
-
-      // Check edit permission
-      if (userData.role !== 'admin' && post.users?.id !== session.user.id) {
-        router.push('/')
-        return
-      }
-
-      setTitle(post.title)
-      setBody(post.body)
-      setImageUrl(post.image_url || '')
-      setUser({ ...session.user, ...userData })
-      setAuthChecked(true)
+    // If no user after auth loads, redirect to login
+    if (!authLoading && !user) {
+      router.push("/login");
+      return;
     }
-    init()
-  }, [params.id])
+
+    // If user is viewer, redirect home
+    if (userRole === "viewer") {
+      router.push("/");
+      return;
+    }
+
+    const init = async () => {
+      try {
+        const resolvedParams = await params;
+        const id = resolvedParams.id;
+        setPostId(id);
+
+        // Fetch post
+        const res = await fetch(`/api/posts/${id}`);
+        if (!res.ok) {
+          router.push("/");
+          return;
+        }
+
+        const { post } = await res.json();
+
+        // Check edit permission
+        if (userRole !== "admin" && post.users?.id !== user.id) {
+          router.push("/");
+          return;
+        }
+
+        setTitle(post.title);
+        setBody(post.body);
+        setImageUrl(post.image_url || "");
+        setLoading(false);
+      } catch (err) {
+        console.error("Edit init error:", err);
+        router.push("/");
+      }
+    };
+
+    init();
+  }, [authLoading, user, userRole, params, router]);
 
   const handleSubmit = async (e) => {
-    e.preventDefault()
-    setError('')
-    setLoading(true)
+    e.preventDefault();
+    setError("");
+    setSaving(true);
 
-    const res = await fetch(`/api/posts/${params.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, body, image_url: imageUrl, user_id: user.id, user_role: user.role }),
-    })
+    try {
+      const res = await fetch(`/api/posts/${postId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          body,
+          image_url: imageUrl,
+          user_id: user.id,
+          user_role: userRole,
+        }),
+      });
 
-    const data = await res.json()
-    if (!res.ok) {
-      setError(data.error)
-      setLoading(false)
-    } else {
-      router.push(`/blog/${params.id}`)
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to update post");
+      }
+
+      router.push(`/blog/${postId}`);
+    } catch (err) {
+      setError(err.message);
+      setSaving(false);
     }
-  }
+  };
 
-  if (!authChecked) {
+  // Show loading while auth or post data loads
+  if (authLoading || loading) {
     return (
       <>
         <Navbar />
-        <div className="loading-center"><div className="loading-spinner"></div></div>
+        <div className="loading-center">
+          <div className="loading-spinner"></div>
+        </div>
       </>
-    )
+    );
   }
+
+  // If no user and auth is done, we should have redirected already
+  // but just in case:
+  if (!user) return null;
 
   return (
     <>
@@ -87,7 +124,10 @@ export default function EditPostPage({ params }) {
         </div>
       </div>
 
-      <main className="container-narrow" style={{ padding: '2.5rem 1.5rem 4rem' }}>
+      <main
+        className="container-narrow"
+        style={{ padding: "2.5rem 1.5rem 4rem" }}
+      >
         {error && <div className="alert alert-error">{error}</div>}
 
         <form onSubmit={handleSubmit}>
@@ -97,7 +137,7 @@ export default function EditPostPage({ params }) {
               type="text"
               className="form-input"
               value={title}
-              onChange={e => setTitle(e.target.value)}
+              onChange={(e) => setTitle(e.target.value)}
               required
             />
           </div>
@@ -109,14 +149,21 @@ export default function EditPostPage({ params }) {
               className="form-input"
               placeholder="https://example.com/image.jpg"
               value={imageUrl}
-              onChange={e => setImageUrl(e.target.value)}
+              onChange={(e) => setImageUrl(e.target.value)}
             />
             {imageUrl && (
               <img
                 src={imageUrl}
                 alt="Preview"
-                style={{ marginTop: '0.75rem', width: '100%', maxHeight: '200px', objectFit: 'cover', borderRadius: '3px', border: '1px solid var(--border)' }}
-                onError={e => e.target.style.display = 'none'}
+                style={{
+                  marginTop: "0.75rem",
+                  width: "100%",
+                  maxHeight: "200px",
+                  objectFit: "cover",
+                  borderRadius: "3px",
+                  border: "1px solid var(--border)",
+                }}
+                onError={(e) => (e.target.style.display = "none")}
               />
             )}
           </div>
@@ -126,21 +173,25 @@ export default function EditPostPage({ params }) {
             <textarea
               className="form-textarea"
               value={body}
-              onChange={e => setBody(e.target.value)}
-              style={{ minHeight: '320px' }}
+              onChange={(e) => setBody(e.target.value)}
+              style={{ minHeight: "320px" }}
               required
             />
           </div>
 
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <button type="submit" className="btn btn-primary btn-lg" disabled={loading}>
-              {loading ? 'Saving...' : 'Save Changes'}
+          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-lg"
+              disabled={saving}
+            >
+              {saving ? "Saving..." : "Save Changes"}
             </button>
             <button
               type="button"
               className="btn btn-outline"
               onClick={() => router.back()}
-              disabled={loading}
+              disabled={saving}
             >
               Cancel
             </button>
@@ -149,8 +200,10 @@ export default function EditPostPage({ params }) {
       </main>
 
       <footer className="footer">
-        <p>The <span>Inkwell</span> · Built for Hivon Automations</p>
+        <p>
+          The <span>Inkwell</span> · Built for Hivon Automations
+        </p>
       </footer>
     </>
-  )
+  );
 }

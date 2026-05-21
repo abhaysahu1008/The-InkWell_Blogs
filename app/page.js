@@ -1,7 +1,7 @@
 ﻿"use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import Navbar from "../components/Navbar";
+import Navbar from "../components/Navbar"; // ← FIXED: was ./components/Navbar
 
 const POSTS_PER_PAGE = 6;
 
@@ -154,9 +154,12 @@ export default function HomePage() {
                   <h3>
                     <Link href={`/blog/${post.id}`}>{post.title}</Link>
                   </h3>
-                  {post.summary && (
-                    <p className="post-card-summary">{post.summary}</p>
-                  )}
+                  <p
+                    className="post-card-summary"
+                    style={{ whiteSpace: "pre-wrap", WebkitLineClamp: 3 }}
+                  >
+                    {post.summary}
+                  </p>
                   <div className="post-card-footer">
                     <div className="post-card-author">
                       <div className="avatar-sm">

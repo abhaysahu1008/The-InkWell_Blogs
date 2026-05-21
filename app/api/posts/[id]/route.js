@@ -28,10 +28,13 @@ async function generateSummary(title, body) {
 
 export async function GET(request, { params }) {
   try {
+    // Next.js 15+: params is async, need to await it
+    const { id } = await params;
+
     const { data: post, error } = await supabase
       .from("posts")
       .select("*, comments(id, comment_text, created_at, user_id)")
-      .eq("id", params.id)
+      .eq("id", id)
       .single();
 
     if (error)
@@ -69,12 +72,15 @@ export async function GET(request, { params }) {
 
 export async function PUT(request, { params }) {
   try {
+    const { id } = await params;
     const { title, body, image_url, user_id, user_role } = await request.json();
+
     const { data: post } = await supabase
       .from("posts")
       .select("author_id")
-      .eq("id", params.id)
+      .eq("id", id)
       .single();
+
     if (!post)
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     if (user_role !== "admin" && post.author_id !== user_id)
@@ -84,7 +90,7 @@ export async function PUT(request, { params }) {
     const { data, error } = await supabase
       .from("posts")
       .update({ title, body, image_url, summary })
-      .eq("id", params.id)
+      .eq("id", id)
       .select()
       .single();
 
@@ -98,18 +104,21 @@ export async function PUT(request, { params }) {
 
 export async function DELETE(request, { params }) {
   try {
+    const { id } = await params;
     const { user_id, user_role } = await request.json();
+
     const { data: post } = await supabase
       .from("posts")
       .select("author_id")
-      .eq("id", params.id)
+      .eq("id", id)
       .single();
+
     if (!post)
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     if (user_role !== "admin" && post.author_id !== user_id)
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
 
-    const { error } = await supabase.from("posts").delete().eq("id", params.id);
+    const { error } = await supabase.from("posts").delete().eq("id", id);
     if (error)
       return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });

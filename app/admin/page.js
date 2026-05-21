@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Navbar from "../../components/Navbar";
+import { useAuth } from "../AuthContext";
 import { createClient } from "../../lib/supabase";
 
 function formatDate(dateStr) {
@@ -18,77 +19,78 @@ export default function AdminPage() {
   const [comments, setComments] = useState([]);
   const [users, setUsers] = useState([]);
   const [tab, setTab] = useState("posts");
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState(null);
+  const [dataLoading, setDataLoading] = useState(true);
+
   const router = useRouter();
+  const { user, role: userRole, loading: authLoading } = useAuth();
   const supabase = createClient();
 
+  // Redirect non-admin users
   useEffect(() => {
-    const init = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        router.push("/login");
-        return;
-      }
-      const { data: userData } = await supabase
-        .from("users")
-        .select("role, id, name")
-        .eq("id", session.user.id)
-        .single();
-      if (!userData || userData.role !== "admin") {
-        router.push("/");
-        return;
-      }
-      setUser({ ...session.user, ...userData });
-      await fetchAll();
-      setLoading(false);
-    };
-    init();
-  }, []);
+    if (authLoading) return;
+
+    if (!user) {
+      router.push("/login");
+      return;
+    }
+
+    if (userRole !== "admin") {
+      router.push("/");
+      return;
+    }
+
+    // Only fetch data if admin
+    fetchAll();
+  }, [authLoading, user, userRole, router]);
 
   const fetchAll = async () => {
-    const [postsRes, commentsRes, usersRes] = await Promise.all([
-      supabase
-        .from("posts")
-        .select("id, title, created_at, author_id")
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("comments")
-        .select("id, comment_text, created_at, post_id, user_id")
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("users")
-        .select("id, name, email, role, created_at")
-        .order("created_at", { ascending: false }),
-    ]);
+    try {
+      const [postsRes, commentsRes, usersRes] = await Promise.all([
+        supabase
+          .from("posts")
+          .select("id, title, created_at, author_id")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("comments")
+          .select("id, comment_text, created_at, post_id, user_id")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("users")
+          .select("id, name, email, role, created_at")
+          .order("created_at", { ascending: false }),
+      ]);
 
-    const allUsers = usersRes.data || [];
-    const usersMap = {};
-    allUsers.forEach((u) => {
-      usersMap[u.id] = u;
-    });
+      const allUsers = usersRes.data || [];
+      const usersMap = {};
+      allUsers.forEach((u) => {
+        usersMap[u.id] = u;
+      });
 
-    const allPosts = postsRes.data || [];
-    const postsMap = {};
-    allPosts.forEach((p) => {
-      postsMap[p.id] = p;
-    });
+      const allPosts = postsRes.data || [];
+      const postsMap = {};
+      allPosts.forEach((p) => {
+        postsMap[p.id] = p;
+      });
 
-    const postsWithAuthors = allPosts.map((p) => ({
-      ...p,
-      authorName: usersMap[p.author_id]?.name || "Unknown",
-    }));
-    const commentsEnriched = (commentsRes.data || []).map((c) => ({
-      ...c,
-      authorName: usersMap[c.user_id]?.name || "Unknown",
-      postTitle: postsMap[c.post_id]?.title || "Unknown post",
-    }));
+      const postsWithAuthors = allPosts.map((p) => ({
+        ...p,
+        authorName: usersMap[p.author_id]?.name || "Unknown",
+      }));
 
-    setPosts(postsWithAuthors);
-    setComments(commentsEnriched);
-    setUsers(allUsers);
+      const commentsEnriched = (commentsRes.data || []).map((c) => ({
+        ...c,
+        authorName: usersMap[c.user_id]?.name || "Unknown",
+        postTitle: postsMap[c.post_id]?.title || "Unknown post",
+      }));
+
+      setPosts(postsWithAuthors);
+      setComments(commentsEnriched);
+      setUsers(allUsers);
+    } catch (err) {
+      console.error("Admin fetch error:", err);
+    } finally {
+      setDataLoading(false);
+    }
   };
 
   const deletePost = async (id) => {
@@ -115,7 +117,8 @@ export default function AdminPage() {
     setComments((prev) => prev.filter((c) => c.id !== id));
   };
 
-  if (loading)
+  // Show loading while auth initializes
+  if (authLoading) {
     return (
       <>
         <Navbar />
@@ -124,6 +127,10 @@ export default function AdminPage() {
         </div>
       </>
     );
+  }
+
+  // If not admin, don't render (redirect will happen)
+  if (!user || userRole !== "admin") return null;
 
   const tabs = [
     { key: "posts", label: `Posts (${posts.length})` },
@@ -142,6 +149,7 @@ export default function AdminPage() {
       </div>
 
       <main className="container" style={{ padding: "2rem 1.5rem 4rem" }}>
+        {/* Stats cards */}
         <div
           style={{
             display: "grid",
@@ -195,6 +203,7 @@ export default function AdminPage() {
           ))}
         </div>
 
+        {/* Tabs */}
         <div
           style={{
             display: "flex",
@@ -227,145 +236,160 @@ export default function AdminPage() {
           ))}
         </div>
 
-        {tab === "posts" && (
-          <div style={{ overflowX: "auto" }}>
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th>Author</th>
-                  <th>Date</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {posts.map((post) => (
-                  <tr key={post.id}>
-                    <td>
-                      <Link
-                        href={`/blog/${post.id}`}
-                        style={{ color: "var(--accent)", fontWeight: 500 }}
-                      >
-                        {post.title}
-                      </Link>
-                    </td>
-                    <td>{post.authorName}</td>
-                    <td
-                      style={{
-                        fontFamily: "'DM Mono', monospace",
-                        fontSize: "0.82rem",
-                        color: "var(--muted)",
-                      }}
-                    >
-                      {formatDate(post.created_at)}
-                    </td>
-                    <td>
-                      <div style={{ display: "flex", gap: "0.4rem" }}>
-                        <Link
-                          href={`/edit/${post.id}`}
-                          className="btn btn-outline btn-sm"
+        {dataLoading ? (
+          <div className="loading-center">
+            <div className="loading-spinner"></div>
+          </div>
+        ) : (
+          <>
+            {tab === "posts" && (
+              <div style={{ overflowX: "auto" }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Title</th>
+                      <th>Author</th>
+                      <th>Date</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {posts.map((post) => (
+                      <tr key={post.id}>
+                        <td>
+                          <Link
+                            href={`/blog/${post.id}`}
+                            style={{ color: "var(--accent)", fontWeight: 500 }}
+                          >
+                            {post.title}
+                          </Link>
+                        </td>
+                        <td>{post.authorName}</td>
+                        <td
+                          style={{
+                            fontFamily: "'DM Mono', monospace",
+                            fontSize: "0.82rem",
+                            color: "var(--muted)",
+                          }}
                         >
-                          Edit
-                        </Link>
-                        <button
-                          className="btn btn-danger btn-sm"
-                          onClick={() => deletePost(post.id)}
+                          {formatDate(post.created_at)}
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", gap: "0.4rem" }}>
+                            <Link
+                              href={`/edit/${post.id}`}
+                              className="btn btn-outline btn-sm"
+                            >
+                              Edit
+                            </Link>
+                            <button
+                              className="btn btn-danger btn-sm"
+                              onClick={() => deletePost(post.id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {tab === "comments" && (
+              <div style={{ overflowX: "auto" }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Comment</th>
+                      <th>By</th>
+                      <th>On Post</th>
+                      <th>Date</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {comments.map((c) => (
+                      <tr key={c.id}>
+                        <td style={{ maxWidth: "300px", fontSize: "0.875rem" }}>
+                          {c.comment_text?.slice(0, 80)}
+                          {c.comment_text?.length > 80 ? "..." : ""}
+                        </td>
+                        <td>{c.authorName}</td>
+                        <td
+                          style={{ color: "var(--muted)", fontSize: "0.85rem" }}
                         >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                          {c.postTitle?.slice(0, 30)}
+                        </td>
+                        <td
+                          style={{
+                            fontFamily: "'DM Mono', monospace",
+                            fontSize: "0.82rem",
+                            color: "var(--muted)",
+                          }}
+                        >
+                          {formatDate(c.created_at)}
+                        </td>
+                        <td>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            onClick={() => deleteComment(c.id)}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
-        {tab === "comments" && (
-          <div style={{ overflowX: "auto" }}>
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>Comment</th>
-                  <th>By</th>
-                  <th>On Post</th>
-                  <th>Date</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {comments.map((c) => (
-                  <tr key={c.id}>
-                    <td style={{ maxWidth: "300px", fontSize: "0.875rem" }}>
-                      {c.comment_text?.slice(0, 80)}
-                      {c.comment_text?.length > 80 ? "..." : ""}
-                    </td>
-                    <td>{c.authorName}</td>
-                    <td style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
-                      {c.postTitle?.slice(0, 30)}
-                    </td>
-                    <td
-                      style={{
-                        fontFamily: "'DM Mono', monospace",
-                        fontSize: "0.82rem",
-                        color: "var(--muted)",
-                      }}
-                    >
-                      {formatDate(c.created_at)}
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-danger btn-sm"
-                        onClick={() => deleteComment(c.id)}
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === "users" && (
-          <div style={{ overflowX: "auto" }}>
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Joined</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td style={{ fontWeight: 500 }}>{u.name}</td>
-                    <td style={{ color: "var(--muted)", fontSize: "0.875rem" }}>
-                      {u.email}
-                    </td>
-                    <td>
-                      <span className={`role-badge role-${u.role}`}>
-                        {u.role}
-                      </span>
-                    </td>
-                    <td
-                      style={{
-                        fontFamily: "'DM Mono', monospace",
-                        fontSize: "0.82rem",
-                        color: "var(--muted)",
-                      }}
-                    >
-                      {formatDate(u.created_at)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            {tab === "users" && (
+              <div style={{ overflowX: "auto" }}>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th>Joined</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.id}>
+                        <td style={{ fontWeight: 500 }}>{u.name}</td>
+                        <td
+                          style={{
+                            color: "var(--muted)",
+                            fontSize: "0.875rem",
+                          }}
+                        >
+                          {u.email}
+                        </td>
+                        <td>
+                          <span className={`role-badge role-${u.role}`}>
+                            {u.role}
+                          </span>
+                        </td>
+                        <td
+                          style={{
+                            fontFamily: "'DM Mono', monospace",
+                            fontSize: "0.82rem",
+                            color: "var(--muted)",
+                          }}
+                        >
+                          {formatDate(u.created_at)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </main>
 

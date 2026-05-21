@@ -50,25 +50,31 @@ export async function DELETE(request) {
         { status: 400 },
       );
 
+    // If not admin, check if user is the post author
     if (user_role !== "admin") {
       const { data: comment } = await supabase
         .from("comments")
         .select("post_id")
         .eq("id", comment_id)
         .single();
-      const { data: post } = await supabase
-        .from("posts")
-        .select("author_id")
-        .eq("id", comment?.post_id)
-        .single();
-      if (!post || post.author_id !== user_id)
-        return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+
+      if (comment?.post_id) {
+        const { data: post } = await supabase
+          .from("posts")
+          .select("author_id")
+          .eq("id", comment.post_id)
+          .single();
+
+        if (!post || post.author_id !== user_id)
+          return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+      }
     }
 
     const { error } = await supabase
       .from("comments")
       .delete()
       .eq("id", comment_id);
+
     if (error)
       return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });

@@ -2,64 +2,121 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "../lib/supabase";
+import { createClient, getCurrentUser } from "../lib/supabase";
 
 export default function Navbar() {
   const [user, setUser] = useState(null);
   const [role, setRole] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [loading, setLoading] = useState(true);
+
   const router = useRouter();
   const supabase = createClient();
 
-  useEffect(() => {
-    const getUser = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.user) {
-        setUser(session.user);
-        const { data } = await supabase
-          .from("users")
-          .select("role")
-          .eq("id", session.user.id)
-          .single();
-        if (data) setRole(data.role);
-      }
-    };
-    getUser();
+  const fetchUserRole = async (currentUser) => {
+    if (!currentUser) {
+      setUser(null);
+      setRole(null);
+      setLoading(false);
+      return;
+    }
 
-    const { data: listener } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
-        if (session?.user) {
-          setUser(session.user);
-          const { data } = await supabase
-            .from("users")
-            .select("role")
-            .eq("id", session.user.id)
-            .single();
-          if (data) setRole(data.role);
-        } else {
+    setUser(currentUser);
+
+    try {
+      const { data, error } = await supabase
+        .from("users")
+        .select("role")
+        .eq("id", currentUser.id)
+        .single();
+
+      if (error) {
+        console.error("Role fetch error:", error);
+        setRole(null);
+      } else {
+        setRole(data.role);
+      }
+    } catch (err) {
+      console.error("Role fetch exception:", err);
+      setRole(null);
+    }
+
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    let mounted = true;
+
+    const init = async () => {
+      try {
+        const authUser = await getCurrentUser();
+
+        if (!mounted) return;
+
+        if (!authUser) {
           setUser(null);
           setRole(null);
+          setLoading(false);
+          return;
         }
+
+        await fetchUserRole(authUser);
+      } catch (err) {
+        console.error("Navbar auth init error:", err);
+        if (mounted) {
+          setUser(null);
+          setRole(null);
+          setLoading(false);
+        }
+      }
+    };
+
+    init();
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      async (event, session) => {
+        if (!mounted) return;
+
+        if (event === "SIGNED_OUT") {
+          setUser(null);
+          setRole(null);
+          setLoading(false);
+          return;
+        }
+
+        await fetchUserRole(session?.user || null);
       },
     );
-    return () => listener.subscription.unsubscribe();
-  }, []);
+
+    return () => {
+      mounted = false;
+      listener?.subscription?.unsubscribe();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLogout = async () => {
     setLoggingOut(true);
     setMenuOpen(false);
-    const { error } = await supabase.auth.signOut();
-    if (!error) {
-      setUser(null);
-      setRole(null);
-      router.push("/");
-      router.refresh();
+
+    try {
+      const { error } = await supabase.auth.signOut();
+
+      if (error) {
+        console.error("Logout error:", error);
+      } else {
+        setUser(null);
+        setRole(null);
+        router.push("/");
+      }
+    } catch (err) {
+      console.error("Logout exception:", err);
     }
+
     setLoggingOut(false);
   };
+
+  if (loading) return null;
 
   return (
     <nav className="navbar">
@@ -84,6 +141,7 @@ export default function Navbar() {
               Home
             </Link>
           </li>
+
           {user ? (
             <>
               {(role === "author" || role === "admin") && (
@@ -93,6 +151,7 @@ export default function Navbar() {
                   </Link>
                 </li>
               )}
+
               {role === "admin" && (
                 <li>
                   <Link href="/admin" onClick={() => setMenuOpen(false)}>
@@ -100,6 +159,7 @@ export default function Navbar() {
                   </Link>
                 </li>
               )}
+
               <li>
                 <button onClick={handleLogout} disabled={loggingOut}>
                   {loggingOut ? "Signing out..." : "Sign Out"}

@@ -1,5 +1,4 @@
 export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
 
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
@@ -56,6 +55,7 @@ export async function POST(request) {
     });
 
     if (dbError) {
+      // Rollback: delete the auth user if profile creation fails
       await supabaseAdmin.auth.admin.deleteUser(authData.user.id);
       return NextResponse.json(
         { error: "Failed to create profile. Please try again." },
